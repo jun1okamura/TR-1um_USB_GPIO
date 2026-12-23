@@ -1,0 +1,166 @@
+# ==============================================================================
+# OpenSUSI x Google AI-Assisted Chip Design Platform — Standardized Design CI
+# Policy: PREFIX (Fixed by OpenSUSI; do not modify in designer repositories)
+# Runs:
+#   1. validate    — Template policy, design.yaml schema, and pin mapping check
+#   2. eda-signoff — Full 10-gate sign-off inside ghcr.io/opensusi/opensusi-eda:v0.5.0
+#                    and upload of GDSII_MDP / GDSII_drawing submission artifacts
+# ==============================================================================
+name: design-ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      shuttle_id:
+        description: "Target MPW shuttle ID recorded in submission.json"
+        required: false
+        default: "tr1um-mpw-2027test"
+        type: string
+
+concurrency:
+  group: design-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # 1. Template Governance & Schema Validation
+  # ----------------------------------------------------------------------------
+  validate:
+    runs-on: ${{ vars.EDA_RUNNER || 'ubuntu-24.04' }}
+    outputs:
+      project_id: ${{ steps.cfg.outputs.project_id }}
+      top_module: ${{ steps.cfg.outputs.top_module }}
+      top_cell: ${{ steps.cfg.outputs.top_cell }}
+      pdk_name: ${{ steps.cfg.outputs.pdk_name }}
+      mdp_file: ${{ steps.cfg.outputs.mdp_file }}
+
+    steps:
+      - name: Checkout repository (with PDK submodule)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.PDK_SUBMODULE_TOKEN || github.token }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Validate template policy, design.yaml schema, and pin mapping
+        run: |
+          python3 scripts/validate.py --stage pre
+
+      - name: Export design metadata
+        id: cfg
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          from config_loader import load_design_and_pdk
+          design, pdk = load_design_and_pdk(Path("."))
+          print(f"project_id={design['project']['name']}")
+          print(f"top_module={design['design']['top_module']}")
+          print(f"top_cell={design['design']['top_cell']}")
+          print(f"pdk_name={pdk['name']}")
+          print(f"mdp_file={design.get('signoff', {}).get('mdp', {}).get('file', '')}")
+          PY
+
+  # ----------------------------------------------------------------------------
+  # 2. Full 10-Gate EDA Sign-Off & Submission Artifacts (Pinned v0.5.0 Container)
+  # ----------------------------------------------------------------------------
+  eda-signoff:
+    runs-on: ${{ vars.EDA_RUNNER || 'ubuntu-24.04' }}
+    needs: validate
+    permissions:
+      contents: read
+    container:
+      image: ghcr.io/opensusi/opensusi-eda:v0.5.0
+      options: --user 0
+
+    steps:
+      - name: Checkout repository (with PDK submodule)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.PDK_SUBMODULE_TOKEN || github.token }}
+
+      - name: Mark workspace safe for git metadata inspection
+        run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}/pdk/${{ needs.validate.outputs.pdk_name }}"
+
+      - name: Run Full 10-Gate Flow (Synth -> Floorplan -> OpenROAD P&R -> KLayout Sign-Off)
+        run: |
+          bash flow/run_all.sh
+
+      - name: Package MPW Submission Bundle
+        env:
+          SHUTTLE_ID: ${{ inputs.shuttle_id || 'tr1um-mpw-2027test' }}
+        run: |
+          python3 scripts/package.py --shuttle-id "${SHUTTLE_ID}"
+
+      - name: Write Sign-Off & Wix/Portal Submission Summary
+        env:
+          MDP_FILE: ${{ needs.validate.outputs.mdp_file }}
+          TOP_CELL: ${{ needs.validate.outputs.top_cell }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          from pathlib import Path
+          s = json.loads(Path("output/reports/summary.json").read_text())
+          sub = json.loads(Path("output/package/submission.json").read_text())
+          m = s.get("metrics", {})
+          c = s.get("checks", {})
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+          run_id = os.environ.get("GITHUB_RUN_ID", "")
+          mdp_file = os.environ.get("MDP_FILE", "")
+          top_cell = os.environ.get("TOP_CELL", sub.get("top_cell", ""))
+          print(f"## OpenSUSI MPW Sign-Off (`{s.get('overall_status')}`)")
+          print(f"- **Project**: `{sub['project_id']}` | **Mode**: `{s.get('design_mode', 'rtl')}` | **Top Cell**: `{top_cell}` | **PDK**: `{sub['pdk']}`")
+          print(f"- **Wix / Portal Run URL (`custom_url`)**: `https://github.com/{repo}/actions/runs/{run_id}`")
+          print(f"- **Artifacts**: `GDSII_MDP` (`{mdp_file}`), `GDSII_drawing` (`{top_cell}.gds`), `mpw-artifacts-{top_cell}`")
+          print(f"- **Bundle SHA256**: `{sub['artifacts']['bundle']['sha256']}`")
+          print("")
+          print("| Gate | Status |")
+          print("| :--- | :---: |")
+          for k, v in c.items():
+              icon = "✅" if v == "PASS" else ("⏭️" if v == "SKIP" else "❌")
+              print(f"| `{k}` | {icon} {v} |")
+          print("")
+          if s.get("design_mode", "rtl") == "rtl":
+              print(f"**PPA**: Stdcells={m.get('stdcell_count')} (FFs={m.get('ff_count')}), Util={m.get('utilization_pct')}%, FILL1={m.get('fill1_count')}, WNS={m.get('sta_wns_ns')} ns, Fmax={m.get('est_fmax_mhz')} MHz")
+          PY
+
+      - name: Upload GDSII_MDP Artifact (Wix / Aggregation Site custom_url intake)
+        if: success() && needs.validate.outputs.mdp_file != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: GDSII_MDP
+          if-no-files-found: error
+          retention-days: 90
+          path: output/gds/${{ needs.validate.outputs.mdp_file }}
+
+      - name: Upload GDSII_drawing Artifact (Wix / Aggregation Site Precheck intake)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GDSII_drawing
+          if-no-files-found: error
+          retention-days: 90
+          path: output/gds/${{ needs.validate.outputs.top_cell }}.gds
+
+      - name: Upload EDA Artifacts (GDSII, Reports, Logs, Submission Bundle)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mpw-artifacts-${{ needs.validate.outputs.top_cell }}
+          if-no-files-found: ignore
+          retention-days: 90
+          path: |
+            output/gds/
+            output/reports/
+            output/logs/
+            output/package/

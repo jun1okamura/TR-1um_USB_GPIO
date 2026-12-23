@@ -1,0 +1,15 @@
+# ==============================================================================
+# OpenAI Codex / GPT-6.3 Astra Project Configuration (Prefix / Fixed)
+#
+# Codex automatically loads:
+#   - AGENTS.md (common chip design contract & governance policy)
+#   - .agents/skills/*/SKILL.md (version-coupled TR-1um EDA & sign-off skills)
+#
+# Launch examples:
+#   codex
+#   codex -m gpt-6.3-astra
+#   codex -m gpt-6.3-astra -c model_reasoning_effort=persistent
+# ==============================================================================
+
+model = "gpt-6.3-astra"
+model_reasoning_effort = "high"
