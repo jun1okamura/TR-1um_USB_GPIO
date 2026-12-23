@@ -6,54 +6,42 @@
 schema_version: 1
 
 project:
-  name: "poc_alu4"
-  title: "4-bit Registered ALU & Accumulator (TR-1um Reference)"
-  author: "OpenSUSI Template Maintainer"
-  github_user: "opensusi_poc"
+  name: "usb_gpio"
+  title: "USB 1.1 Low-Speed 4-out / 4-in GPIO (TR-1um, 3.3V)"
+  author: "OpenSUSI Designer"
+  github_user: "opensusi_user"
   slot_size: "1x1"
-  description: "Reference digital core validating the OpenSUSI x Google GitHub-to-Silicon AI-Assisted Chip Design Platform on OpenSUSI TR-1um (1.0 um 2-Metal 5.0 V CMOS)."
+  description: "USB 1.1 Low-Speed (1.5 Mbps, 12 MHz clk) EP0 control device with full 18B Device/Config descriptors and 4-bit output + 4-bit input GPIO operating at 3.3 V on OpenSUSI TR-1um."
 
-# Active PDK selection (Choose ONE target PDK mounted under pdk/<name>/)
-# pdk.profile is optional and auto-resolved per repository (1:1 compatible with Aggregation Site)
 pdk:
   name: "tr1um"
   profile: "pdk/profiles/tr1um.yaml"
 
 design:
-  # Flow mode: "rtl" (Verilog -> Yosys/OpenROAD -> Sign-Off) or "custom" (full-custom / analog GDSII -> Sign-Off)
-  mode: "rtl"
+  # Final MPW sign-off uses "custom" mode so custom/ wraps the P&R'd digital core
+  # with dynamic HIZ wiring on OSS_FRAME_GIO without modifying flow/ or scripts/.
+  mode: "custom"
   top_module: "top"
-  # MPW submission top cell name: must start with the active PDK top_cell_prefix
-  # and match project.name (e.g. "tr_1um_<project_id>" for TR-1um)
-  top_cell: "tr_1um_poc_alu4"
+  top_cell: "tr_1um_usb_gpio"
   rtl_files:
     - "rtl/top.v"
   constraints:
     sdc: "constraints/timing.sdc"
     pin_order: "constraints/pin_order.cfg"
-  # Optional ROW floorplan overrides for design.mode == "rtl"
-  # (omitted -> uses PDK defaults in pdk/profiles/tr1um.yaml: 12 rows, centered y=86.4 um, pitch=145.8 um)
-  # floorplan:
-  #   num_rows: 12               # Number of standard-cell rows (1..12 at default 145.8 um pitch)
-  #   row_origin_y_um: "center"  # Multiple of 5.4 um (>= 27.0) or "center" | "bottom" | "top"
-  #   row_pitch_um: 145.8        # Row pitch in um (multiple of 5.4 um, >= 86.4 um)
-  # Used when design.mode == "custom" (full-custom, analog, or hard-macro / SRAM integration using official OSS_FRAME*):
-  # custom:
-  #   gds: "custom/tr_1um_my_chip.gds"
-  #   spice: "custom/tr_1um_my_chip.cir"
-  #   tb_spice: "custom/tb_analog.spice"   # optional ngspice testbench
+  custom:
+    gds: "custom/tr_1um_usb_gpio.gds"
+    spice: "custom/tr_1um_usb_gpio.cir"
 
-# Physical & PPA targets (consumed by Gemini / AI agents and CI validation)
 targets:
   clock_port: "clk"
-  clock_period_ns: 100.0
-  max_utilization_pct: 80.0
+  clock_period_ns: 83.33
+  max_utilization_pct: 85.0
   max_stdcells: 600
-  target_fmax_mhz: 10.0
+  target_fmax_mhz: 12.0
 
 verification:
   testbench: "verification/testbench/tb_top.v"
-  sim_timeout_sec: 60
+  sim_timeout_sec: 120
 
 signoff:
   precheck: true
@@ -64,6 +52,6 @@ signoff:
     strict_ports: true
   mdp:
     enabled: true
-    file: "IP62_poc_alu4.gds"
+    file: "IP62_usb_gpio.gds"
   sta:
     enabled: true
