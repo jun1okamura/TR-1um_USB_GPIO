@@ -2,6 +2,7 @@
 
 > Final signed-off specification for the OpenSUSI TR-1um USB 1.1 Low-Speed 4-out / 4-in GPIO Device (`v5c_ack`).
 > The earlier 8-bit bidirectional draft RTL/testbench is archived in [`reference/top_8b_bidir_ref.v`](../reference/top_8b_bidir_ref.v) and [`reference/tb_8b_bidir_ref.v`](../reference/tb_8b_bidir_ref.v).
+> For PC host connection precautions, external components, and `PyUSB` usage, see [`docs/pc-connection-guide.md`](pc-connection-guide.md).
 
 ## 1. Overview
 
